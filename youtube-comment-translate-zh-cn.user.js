@@ -5,8 +5,10 @@
 // @name:en      YouTube Comment Translate to Simplified Chinese (zh-CN)
 // @namespace    https://github.com/hh-io/youtube-comment-translate-zh-cn
 // @version      1.4.1
-// @description  修复 YouTube 评论区默认翻译成中文（台湾/繁体）的问题：强制原生翻译输出简体中文（zh-CN），隐藏简体评论多余翻译按钮，为繁体评论补充本地 OpenCC 繁转简。支持油猴/暴力猴/脚本猫/Safari wBlock & Userscripts，全浏览器通用，内存占用 < 1MB。
-// @description:en Force YouTube comment native translation to Simplified Chinese (zh-CN) instead of Traditional Chinese (zh-TW), hide redundant translate buttons on Simplified Chinese comments, and add local OpenCC Traditional-to-Simplified conversion. Lightweight (< 1MB RAM) & cross-browser.
+// @description       修复 YouTube 评论区默认翻译成中文（台湾/繁体）的问题：强制原生翻译输出简体中文（zh-CN），隐藏简体评论多余翻译按钮，为繁体评论补充本地 OpenCC 繁转简。支持油猴/暴力猴/脚本猫/Safari wBlock & Userscripts，全浏览器通用，内存占用 < 1MB。
+// @description:zh-CN 修复 YouTube 评论区默认翻译成中文（台湾/繁体）的问题：强制原生翻译输出简体中文（zh-CN），隐藏简体评论多余翻译按钮，为繁体评论补充本地 OpenCC 繁转简。支持油猴/暴力猴/脚本猫/Safari wBlock & Userscripts，全浏览器通用，内存占用 < 1MB。
+// @description:zh-TW 修復 YouTube 留言區預設翻譯成中文（台灣/繁體）的問題：強制原生翻譯輸出簡體中文（zh-CN），隱藏簡體留言多餘翻譯按鈕，為繁體留言補充本地 OpenCC 繁轉簡。支援油猴/暴力猴/腳本貓/Safari wBlock & Userscripts，全瀏覽器通用，記憶體佔用 < 1MB。
+// @description:en    Force YouTube comment native translation to Simplified Chinese (zh-CN) instead of Traditional Chinese (zh-TW), hide redundant translate buttons on Simplified Chinese comments, and add local OpenCC Traditional-to-Simplified conversion. Lightweight (< 1MB RAM) & cross-browser.
 // @author       hh-io
 // @license      MIT
 // @homepageURL  https://github.com/hh-io/youtube-comment-translate-zh-cn
