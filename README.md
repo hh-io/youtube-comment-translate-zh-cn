@@ -1,7 +1,7 @@
 # YouTube 评论翻译强制简体中文
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-1.4.1-green.svg)](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)
+[![Version](https://img.shields.io/badge/version-1.4.2-green.svg)](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%E5%AE%89%E8%A3%85-670000.svg)](https://greasyfork.org/zh-CN/scripts/612250-youtube-%E8%AF%84%E8%AE%BA%E7%BF%BB%E8%AF%91%E5%BC%BA%E5%88%B6%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87)
 [![Memory](https://img.shields.io/badge/RAM-%3C%201%20MB-brightgreen.svg)](#特点)
 [![Userscript](https://img.shields.io/badge/Userscript-Cross--Browser-orange.svg)](#安装方式)

@@ -1,6 +1,6 @@
 {
   "name": "youtube-comment-translate-zh-cn",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "修复 YouTube 评论区默认翻译成中文（台湾/繁体）的问题：强制原生翻译输出简体中文（zh-CN），隐藏简体评论多余翻译按钮，并为繁体评论提供本地 OpenCC 繁转简",
   "author": "hh-io",

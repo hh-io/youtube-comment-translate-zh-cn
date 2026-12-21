@@ -745,7 +745,7 @@ test('processComment hides redundant native button on pure Simplified, keeps See
 
   // Diagnostic helper
   const status = sandbox.__ytForceZhCNStatus();
-  assert.equal(status.version, '1.4.1');
+  assert.equal(status.version, '1.4.2');
   assert.equal(status.openccLoaded, true);
 });
 
@@ -879,6 +879,10 @@ test('MutationObserver drains self-mutations via takeRecords, ignores player zon
   assert.ok(styleEl);
   assert.ok(!styleEl.textContent.includes('inherit; font-family') && !/font:\s*500/.test(styleEl.textContent));
   assert.ok(styleEl.textContent.includes('font-size: 12px;'));
+  assert.ok(styleEl.textContent.includes('--yt-sys-color-baseline--text-secondary'));
+  assert.ok(styleEl.textContent.includes('--yt-sys-color-baseline--text-primary'));
+  assert.ok(styleEl.textContent.includes('html[dark] .yt-zhcn-local-t2s-btn:hover'));
+  assert.ok(styleEl.textContent.includes('text-decoration: underline;'));
 
   // Mutations inside #movie_player should be completely ignored (no rAF scheduled)
   const player = new MockElement('div', { id: 'movie_player' });
