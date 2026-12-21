@@ -1,0 +1,10 @@
+{
+  "name": "youtube-comment-zhcn",
+  "version": "1.4.0",
+  "private": true,
+  "description": "强制 YouTube 评论原生翻译输出简体中文，隐藏简体评论上的多余翻译按钮，并为繁体评论提供本地 OpenCC 繁转简",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/script.test.mjs"
+  }
+}
