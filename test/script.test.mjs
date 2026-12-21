@@ -30,6 +30,9 @@ const TRAD_TO_SIMP_MAP = new Map([
   ['譯', '译'],
   ['視', '视'],
   ['說', '说'],
+  ['讚', '赞'],
+  ['講', '讲'],
+  ['聽', '听'],
 ]);
 
 function createMockOpenCC() {
@@ -89,6 +92,7 @@ function matchesSimpleSelector(el, selector) {
       if (part.startsWith('#')) return el.id === part.slice(1);
       if (part.startsWith('.')) return el.classList.contains(part.slice(1));
       if (part === '[aria-label]') return el.getAttribute('aria-label') !== null;
+      if (part === '[hidden]') return Boolean(el.hidden) || el.getAttribute('hidden') !== null;
       const tokens = part.split(/\s+/);
       if (tokens.length === 1) return el.tagName.toLowerCase() === part.toLowerCase();
       // Support simple descendant selector like "ytd-comment-view-model tp-yt-paper-button"
@@ -107,14 +111,26 @@ function matchesSimpleSelector(el, selector) {
 }
 
 class MockTextNode {
-  constructor(value) {
+  constructor(value, notifyMutation = null) {
     this.nodeType = 3;
-    this.nodeValue = value;
+    this._nodeValue = value;
     this.parentElement = null;
     this.isConnected = true;
+    this._notifyMutation = notifyMutation;
+  }
+  get nodeValue() {
+    return this._nodeValue;
+  }
+  set nodeValue(v) {
+    const next = String(v);
+    if (next === this._nodeValue) return;
+    this._nodeValue = next;
+    if (this._notifyMutation) {
+      this._notifyMutation({ type: 'characterData', target: this, addedNodes: [] });
+    }
   }
   get textContent() {
-    return this.nodeValue;
+    return this._nodeValue;
   }
   set textContent(v) {
     this.nodeValue = String(v);
@@ -122,7 +138,10 @@ class MockTextNode {
 }
 
 class MockElement {
-  constructor(tagName, { id = '', classes = [], text = '', hidden = false, display = 'block', offsetParent = {} } = {}) {
+  constructor(
+    tagName,
+    { id = '', classes = [], text = '', hidden = false, display = 'block', position = 'static', offsetParent = {}, notifyMutation = null } = {}
+  ) {
     this.nodeType = 1;
     this.tagName = tagName.toUpperCase();
     this.id = id;
@@ -134,9 +153,25 @@ class MockElement {
     this.listeners = new Map();
     this.hidden = hidden;
     this._display = display;
-    this.offsetParent = offsetParent;
+    this._position = position;
+    this._offsetParent = offsetParent;
+    this._notifyMutation = notifyMutation;
     this.isConnected = true;
-    if (text) this.appendChild(new MockTextNode(text));
+    if (text) this.appendChild(new MockTextNode(text, notifyMutation));
+  }
+  get offsetParent() {
+    if (this.classList.contains('yt-zhcn-hidden-native-btn')) return null;
+    let cur = this;
+    while (cur) {
+      if (cur.hidden || cur._display === 'none' || cur.classList.contains('yt-zhcn-hidden-native-btn')) {
+        return null;
+      }
+      cur = cur.parentElement;
+    }
+    return this._offsetParent;
+  }
+  set offsetParent(v) {
+    this._offsetParent = v;
   }
   get className() {
     return Array.from(this.classList._set).join(' ');
@@ -152,7 +187,10 @@ class MockElement {
   }
   set textContent(v) {
     this.children = [];
-    if (v !== '') this.appendChild(new MockTextNode(String(v)));
+    if (v !== '') {
+      const textNode = new MockTextNode(String(v), this._notifyMutation);
+      this.appendChild(textNode);
+    }
   }
   appendChild(child) {
     if (child.parentElement) {
@@ -160,21 +198,41 @@ class MockElement {
       if (idx >= 0) child.parentElement.children.splice(idx, 1);
     }
     child.parentElement = this;
+    if (!child._notifyMutation && this._notifyMutation) {
+      const propagate = (n) => {
+        n._notifyMutation = this._notifyMutation;
+        for (const c of n.children || []) propagate(c);
+      };
+      propagate(child);
+    }
     this.children.push(child);
+    if (this._notifyMutation) {
+      this._notifyMutation({ type: 'childList', target: this, addedNodes: [child] });
+    }
     return child;
   }
   insertBefore(newNode, refNode) {
     const idx = this.children.indexOf(refNode);
     if (idx < 0) return this.appendChild(newNode);
     newNode.parentElement = this;
+    if (!newNode._notifyMutation && this._notifyMutation) {
+      newNode._notifyMutation = this._notifyMutation;
+    }
     this.children.splice(idx, 0, newNode);
+    if (this._notifyMutation) {
+      this._notifyMutation({ type: 'childList', target: this, addedNodes: [newNode] });
+    }
     return newNode;
   }
   remove() {
     if (!this.parentElement) return;
-    const idx = this.parentElement.children.indexOf(this);
-    if (idx >= 0) this.parentElement.children.splice(idx, 1);
+    const parent = this.parentElement;
+    const idx = parent.children.indexOf(this);
+    if (idx >= 0) parent.children.splice(idx, 1);
     this.parentElement = null;
+    if (parent._notifyMutation) {
+      parent._notifyMutation({ type: 'childList', target: parent, addedNodes: [] });
+    }
   }
   getAttribute(name) {
     return this.attributes.has(name) ? this.attributes.get(name) : null;
@@ -220,20 +278,69 @@ class MockElement {
 function createTestEnv({ withOpenCC = true } = {}) {
   const fetchCalls = [];
   const xhrCalls = [];
+  const observers = [];
+  let observerDeliveries = 0;
+  const rafQueue = [];
 
-  class MockXMLHttpRequest {
-    open(method, url) {
-      this._method = method;
-      this._url = url;
-    }
-    send(body) {
-      xhrCalls.push({ method: this._method, url: this._url, body });
+  function notifyMutation(record) {
+    for (const obs of observers) {
+      obs._enqueue(record);
     }
   }
 
-  const head = new MockElement('head');
-  const body = new MockElement('body');
-  const docEl = new MockElement('html');
+  class MockMutationObserver {
+    constructor(cb) {
+      this._cb = cb;
+      this._records = [];
+      this._scheduled = false;
+      this._observing = false;
+    }
+    observe() {
+      if (!this._observing) {
+        this._observing = true;
+        observers.push(this);
+      }
+    }
+    takeRecords() {
+      const out = this._records;
+      this._records = [];
+      return out;
+    }
+    _enqueue(record) {
+      if (!this._observing) return;
+      this._records.push(record);
+      if (!this._scheduled) {
+        this._scheduled = true;
+        queueMicrotask(() => {
+          this._scheduled = false;
+          if (this._records.length === 0) return;
+          const batch = this.takeRecords();
+          observerDeliveries += 1;
+          this._cb(batch, this);
+        });
+      }
+    }
+  }
+
+  class MockXMLHttpRequest {
+    constructor() {
+      this.readyState = 0;
+    }
+    open(method, url, async = true) {
+      this._method = method;
+      this._url = url;
+      this._async = async;
+      this.readyState = 1;
+    }
+    send(body) {
+      this.readyState = 4;
+      xhrCalls.push({ method: this._method, url: this._url, async: this._async, body });
+    }
+  }
+
+  const head = new MockElement('head', { notifyMutation });
+  const body = new MockElement('body', { notifyMutation });
+  const docEl = new MockElement('html', { notifyMutation });
   docEl.appendChild(head);
   docEl.appendChild(body);
 
@@ -243,7 +350,7 @@ function createTestEnv({ withOpenCC = true } = {}) {
     body,
     documentElement: docEl,
     createElement(tag) {
-      return new MockElement(tag);
+      return new MockElement(tag, { notifyMutation });
     },
     getElementById(id) {
       return docEl.querySelector(`#${id}`);
@@ -300,14 +407,16 @@ function createTestEnv({ withOpenCC = true } = {}) {
     fetch: mockFetch,
     document: mockDocument,
     getComputedStyle(el) {
-      return { display: el._display ?? 'block' };
+      return {
+        display: el.classList.contains('yt-zhcn-hidden-native-btn') ? 'none' : (el._display ?? 'block'),
+        position: el._position ?? 'static',
+      };
     },
     requestAnimationFrame(cb) {
-      return setTimeout(cb, 0);
+      rafQueue.push(cb);
+      return rafQueue.length;
     },
-    MutationObserver: class {
-      observe() {}
-    },
+    MutationObserver: MockMutationObserver,
     __ytForceZhCNTestHook(api) {
       captured = api;
     },
@@ -321,7 +430,21 @@ function createTestEnv({ withOpenCC = true } = {}) {
   vm.createContext(sandbox);
   vm.runInContext(SCRIPT_SOURCE, sandbox, { filename: SCRIPT_PATH });
 
-  return { sandbox, api: captured, fetchCalls, xhrCalls, mockDocument };
+  function flushRaf() {
+    const pending = rafQueue.splice(0, rafQueue.length);
+    for (const cb of pending) cb();
+  }
+
+  return {
+    sandbox,
+    api: captured,
+    fetchCalls,
+    xhrCalls,
+    mockDocument,
+    flushRaf,
+    getRafCount: () => rafQueue.length,
+    getObserverDeliveries: () => observerDeliveries,
+  };
 }
 
 function encodeVarint(n) {
@@ -544,20 +667,31 @@ test('replaceLabel normalizes Simplified, Traditional, and English labels idempo
   const { api } = createTestEnv();
   assert.equal(api.replaceLabel('翻译成中文（台湾）'), '翻译成中文（简体）');
   assert.equal(api.replaceLabel('翻譯成中文（香港）'), '翻译成中文（简体）');
+  assert.equal(api.replaceLabel('翻譯成中文 (台灣)'), '翻译成中文（简体）');
   assert.equal(api.replaceLabel('翻譯成繁體中文'), '翻译成中文（简体）');
+  assert.equal(api.replaceLabel('翻譯成中文'), '翻译成中文（简体）');
+  assert.equal(api.replaceLabel('翻译成英文'), '翻译成中文（简体）');
   assert.equal(api.replaceLabel('Translate to Chinese (Traditional)'), 'Translate to Chinese (Simplified)');
+  assert.equal(api.replaceLabel('Translate to English'), 'Translate to Chinese (Simplified)');
+  assert.equal(api.replaceLabel('Translate to Chinese (Simplified)'), 'Translate to Chinese (Simplified)');
   assert.equal(api.replaceLabel('翻译成中文（简体）'), '翻译成中文（简体）');
   assert.equal(api.replaceLabel('查看原文（由 Google 翻译）'), '查看原文（由 Google 翻译）');
 });
 
-test('isPureSimplifiedChinese distinguishes pure Simplified from mixed, foreign, and Traditional comments', () => {
+test('isPureSimplifiedChinese distinguishes pure Simplified (including brand names & kaomoji) from mixed, foreign, and Traditional comments', () => {
   const { api } = createTestEnv();
   assert.equal(api.isPureSimplifiedChinese('建议看原文章、朗读版两天前已经发了🎉', false), true);
   assert.equal(api.isPureSimplifiedChinese('@user https://example.com 真的不错！', false), true);
+  assert.equal(api.isPureSimplifiedChinese('@김철수 真的太好看了！', false), true);
   assert.equal(api.isPureSimplifiedChinese('这个视频真的很好看 #YouTube', false), true);
+  assert.equal(api.isPureSimplifiedChinese('讲得太好了 ヽ(✿ﾟ▽ﾟ)ノ', false), true);
+  assert.equal(api.isPureSimplifiedChinese('我的宝藏频道の日常更新', false), true);
+  assert.equal(api.isPureSimplifiedChinese('YouTube 评论区终于正常了', false), true);
+  assert.equal(api.isPureSimplifiedChinese('MacBook Pro 这个屏幕素质真的无敌了', false), true);
   assert.equal(api.isPureSimplifiedChinese('这个视频 really awesome!', false), false);
   assert.equal(api.isPureSimplifiedChinese('This looks like an AI movie.', false), false);
   assert.equal(api.isPureSimplifiedChinese('すごく面白い動画でした', false), false);
+  assert.equal(api.isPureSimplifiedChinese('続編希望です', false), false);
   assert.equal(api.isPureSimplifiedChinese('정말 재미있어요', false), false);
   assert.equal(api.isPureSimplifiedChinese('這個頻道真的是寶藏', true), false);
 });
@@ -611,6 +745,178 @@ test('processComment hides redundant native button on pure Simplified, keeps See
 
   // Diagnostic helper
   const status = sandbox.__ytForceZhCNStatus();
-  assert.equal(status.version, '1.4.0');
+  assert.equal(status.version, '1.4.1');
   assert.equal(status.openccLoaded, true);
+});
+
+test('readVarint handles 64-bit varints without low-bit truncation and rejects >10-byte varints', () => {
+  const { api } = createTestEnv();
+
+  // 10-byte uint64 whose lower bits equal 22 (0x16) and bit 63 is 1 -> must NOT match ACTION_TRANSLATE (22)
+  const bigVarintField1 = new Uint8Array([
+    0x08, // field 1, wireType 0
+    0x96, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01,
+  ]);
+  const inner = fieldBytes(31, fieldBytes(4, 'zh-TW'));
+  const combined = Buffer.concat([Buffer.from(bigVarintField1), inner]);
+  const parsed = api.parseFields(new Uint8Array(combined));
+  assert.ok(parsed, 'valid 10-byte uint64 varint should parse');
+  assert.notEqual(parsed[0].varintVal, 22, 'must not truncate high bits into 22');
+  assert.deepEqual(Buffer.from(api.encodeFields(parsed)), combined, 'must round-trip 10-byte varint losslessly');
+
+  // 11-byte malformed varint -> must return null
+  const invalid11Bytes = new Uint8Array(11).fill(0x80);
+  invalid11Bytes[10] = 0x00;
+  assert.equal(api.readVarint(invalid11Bytes, 0), null);
+});
+
+test('patchedFetch preserves Blob MIME type and XMLHttpRequest rewrites binary & async gzip payloads', async () => {
+  const { sandbox, api, fetchCalls, xhrCalls } = createTestEnv();
+
+  const payload = JSON.stringify({
+    context: { client: { hl: 'zh-TW' } },
+    actions: [buildActionToken({ actionType: 22, lang: 'zh-TW' })],
+  });
+
+  // Fetch with typed Blob body -> preserves application/json Blob type
+  const typedBlob = new Blob([payload], { type: 'application/json' });
+  await sandbox.fetch('https://www.youtube.com/youtubei/v1/comment/perform_comment_action', {
+    method: 'POST',
+    body: typedBlob,
+  });
+  const outBlob = fetchCalls[0].init.body;
+  assert.ok(outBlob instanceof Blob);
+  assert.equal(outBlob.type, 'application/json');
+  const blobJson = JSON.parse(await outBlob.text());
+  assert.equal(blobJson.context.client.hl, 'zh-CN');
+
+  // XHR with plain Uint8Array body (synchronous rewrite)
+  const xhrBin = new sandbox.XMLHttpRequest();
+  xhrBin.open('POST', 'https://www.youtube.com/youtubei/v1/comment/perform_comment_action');
+  xhrBin.send(new TextEncoder().encode(payload));
+  assert.equal(xhrCalls.length, 1);
+  const binJson = JSON.parse(new TextDecoder().decode(xhrCalls[0].body));
+  assert.equal(binJson.context.client.hl, 'zh-CN');
+  assert.equal(decodeActionLang(binJson.actions[0], api.parseFields), 'zh-CN');
+
+  // Async XHR with gzipped Uint8Array body
+  const gzipped = await api.gzipText(payload);
+  const xhrGzip = new sandbox.XMLHttpRequest();
+  xhrGzip.open('POST', 'https://www.youtube.com/youtubei/v1/comment/perform_comment_action', true);
+  xhrGzip.send(gzipped);
+  // Wait for async decompression/recompression
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(xhrCalls.length, 2);
+  assert.equal(api.isGzipBytes(xhrCalls[1].body), true);
+  const xhrGzipJson = JSON.parse(await api.gunzipToText(xhrCalls[1].body));
+  assert.equal(xhrGzipJson.context.client.hl, 'zh-CN');
+  assert.equal(decodeActionLang(xhrGzipJson.actions[0], api.parseFields), 'zh-CN');
+});
+
+test('hidden ancestor native button and SPA node reuse do not block local Traditional->Simplified button', () => {
+  const { api } = createTestEnv();
+
+  // Case 1: Outer #translate-button has [hidden] or display:none, inner ytd-tri-state-button-view-model is display:inline-block
+  const comment = new MockElement('ytd-comment-view-model');
+  const content = new MockElement('div', { id: 'content-text', text: '這個頻道真的超讚 (つ✧ω✧)つ' });
+  const hiddenWrapper = new MockElement('div', { id: 'translate-button', display: 'none' });
+  const innerBtn = new MockElement('ytd-tri-state-button-view-model', {
+    text: '翻譯成中文',
+    display: 'inline-block',
+  });
+  hiddenWrapper.appendChild(innerBtn);
+  comment.appendChild(content);
+  comment.appendChild(hiddenWrapper);
+
+  assert.equal(api.findNativeTranslateBtn(comment), null);
+  api.processComment(comment);
+  assert.ok(comment.querySelector('.yt-zhcn-local-t2s-btn'), 'should add local button when native button ancestor is hidden');
+
+  // Case 2: SPA reuses a pure-Simplified comment DOM (with yt-zhcn-hidden-native-btn) for a Traditional comment where YouTube sets hidden=true
+  const reusedComment = new MockElement('ytd-comment-view-model');
+  const reusedContent = new MockElement('div', { id: 'content-text', text: '建议看原文章、朗读版两天前已经发了' });
+  const reusedNativeBtn = new MockElement('ytd-tri-state-button-view-model', { text: '翻译成中文（台湾）' });
+  reusedComment.appendChild(reusedContent);
+  reusedComment.appendChild(reusedNativeBtn);
+
+  api.processComment(reusedComment);
+  assert.equal(reusedNativeBtn.classList.contains('yt-zhcn-hidden-native-btn'), true);
+
+  // YouTube SPA rebinds data to a Traditional comment and hides native button wrapper without clearing its text/classes
+  const reusedWrapper = new MockElement('div', { id: 'translate-button' });
+  reusedComment.insertBefore(reusedWrapper, reusedNativeBtn);
+  reusedWrapper.appendChild(reusedNativeBtn);
+
+  reusedContent.textContent = '這個軟件的網路設定很簡單';
+  reusedWrapper._display = 'none';
+  api.processComment(reusedComment);
+
+  assert.equal(reusedNativeBtn.classList.contains('yt-zhcn-hidden-native-btn'), false, 'stale hidden class should be cleaned');
+  const localBtn = reusedComment.querySelector('.yt-zhcn-local-t2s-btn');
+  assert.ok(localBtn, 'local button must be created after SPA reuse');
+
+  // Also test SPA reuse where YouTube sets [hidden] directly on the previously script-hidden native button
+  reusedWrapper._display = 'block';
+  reusedNativeBtn.hidden = false;
+  reusedContent.textContent = '真的非常棒的分享';
+  api.processComment(reusedComment);
+  assert.equal(reusedNativeBtn.classList.contains('yt-zhcn-hidden-native-btn'), true);
+
+  reusedNativeBtn.hidden = true;
+  reusedContent.textContent = '這首歌真的很好聽';
+  api.processComment(reusedComment);
+  assert.equal(reusedNativeBtn.classList.contains('yt-zhcn-hidden-native-btn'), false);
+  assert.ok(reusedComment.querySelector('.yt-zhcn-local-t2s-btn'));
+});
+
+test('MutationObserver drains self-mutations via takeRecords, ignores player zone, and validates injected CSS', async () => {
+  const { api, mockDocument, flushRaf, getRafCount, getObserverDeliveries } = createTestEnv();
+
+  api.startObserver();
+
+  // Style check: must not contain invalid `font: ... inherit` shorthand
+  const styleEl = mockDocument.getElementById('yt-zhcn-local-t2s-style');
+  assert.ok(styleEl);
+  assert.ok(!styleEl.textContent.includes('inherit; font-family') && !/font:\s*500/.test(styleEl.textContent));
+  assert.ok(styleEl.textContent.includes('font-size: 12px;'));
+
+  // Mutations inside #movie_player should be completely ignored (no rAF scheduled)
+  const player = new MockElement('div', { id: 'movie_player' });
+  mockDocument.body.appendChild(player);
+  await Promise.resolve();
+  flushRaf();
+  const deliveriesBeforePlayerNoise = getObserverDeliveries();
+  player.appendChild(new MockElement('span', { text: '0:01 / 10:00' }));
+  await Promise.resolve();
+  assert.equal(getRafCount(), 0, 'player mutations must not schedule rAF');
+  assert.equal(getObserverDeliveries(), deliveriesBeforePlayerNoise + 1);
+
+  // Appending a Traditional comment triggers observer -> 1 rAF flush -> self-inserted local button must NOT re-trigger observer
+  const tradComment = new MockElement('ytd-comment-view-model');
+  const tradContent = new MockElement('div', { id: 'content-text', text: '這個頻道真的是寶藏' });
+  tradComment.appendChild(tradContent);
+  mockDocument.body.appendChild(tradComment);
+
+  await Promise.resolve();
+  assert.equal(getRafCount(), 1);
+  const deliveriesBeforeFlush = getObserverDeliveries();
+  flushRaf();
+  await Promise.resolve();
+
+  assert.equal(getRafCount(), 0, 'self-mutation during flush must be drained by takeRecords() without scheduling another rAF');
+  assert.equal(getObserverDeliveries(), deliveriesBeforeFlush, 'takeRecords() prevents self-mutation microtask delivery');
+
+  const localBtn = tradComment.querySelector('.yt-zhcn-local-t2s-btn');
+  assert.ok(localBtn);
+
+  // Clicking toggle twice also drains self-mutations cleanly
+  localBtn.click();
+  await Promise.resolve();
+  assert.equal(getRafCount(), 0, 'toggleLocalT2S must not schedule rAF');
+  assert.equal(tradContent.textContent, '这个频道真的是宝藏');
+
+  localBtn.click();
+  await Promise.resolve();
+  assert.equal(getRafCount(), 0);
+  assert.equal(tradContent.textContent, '這個頻道真的是寶藏');
 });

@@ -33,7 +33,7 @@ window.__ytForceZhCNStatus()
 返回示例：
 
 ```js
-{ version: '1.4.0', openccLoaded: true, nativeBtns: 12, hiddenNativeBtns: 3, localT2SBtns: 2 }
+{ version: '1.4.1', openccLoaded: true, nativeBtns: 12, hiddenNativeBtns: 3, localT2SBtns: 2 }
 ```
 
 - 如果 `openccLoaded` 为 `false`，说明管理器没有加载 `@require` 的 `opencc-js` 依赖（在 wBlock 中改为通过「文件」或「URL」导入 `.user.js` 文件即可）。

@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         YouTube 评论原生翻译强制简体中文
 // @namespace    local.yt.force.zhcn
-// @version      1.4.0
+// @version      1.4.1
 // @description  拦截 YouTube 评论原生翻译请求（支持 gzip）强制改写为 zh-CN；自动隐藏简体评论上的多余翻译按钮，并为繁体评论补充本地 OpenCC 繁转简按钮
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
-// @require      https://cdn.jsdelivr.net/npm/opencc-js@1/dist/umd/t2cn.js
+// @require      https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/t2cn.js
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
@@ -18,7 +18,7 @@
   if (win.__ytForceZhCNInstalled) return;
   win.__ytForceZhCNInstalled = true;
 
-  const VERSION = '1.4.0';
+  const VERSION = '1.4.1';
   const TARGET_LANG = 'zh-CN';
   const ACTION_TRANSLATE = 22;
   const API_PATH = '/youtubei/v1/comment/perform_comment_action';
@@ -52,23 +52,28 @@
     '#action-buttons, ytd-comment-action-buttons-renderer, .comment-action-buttons, ytm-comment-action-buttons-renderer';
   const T2S_BTN_CLASS = 'yt-zhcn-local-t2s-btn';
   const HIDDEN_NATIVE_CLASS = 'yt-zhcn-hidden-native-btn';
+  const IGNORED_ZONE_SEL = '#movie_player, ytd-player, ytd-live-chat-frame, #chatframe';
 
   const CJK_RE = /[\u4e00-\u9fff]/;
   const CJK_GLOBAL_RE = /[\u4e00-\u9fff]/g;
-  const KANA_OR_HANGUL_RE = /[\u3040-\u30ff\uac00-\ud7af]/;
+  const KANA_GLOBAL_RE = /[\u3040-\u30ff]/g;
+  const CONSECUTIVE_KANA_RE = /[\u3040-\u30ff]{2,}/;
+  const HANGUL_RE = /[\uac00-\ud7af]/;
   const OTHER_LETTER_GLOBAL_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F]/g;
+  const OTHER_WORD_GLOBAL_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F]+/g;
 
   const NATIVE_TRANSLATE_TEXT_RE = /翻[译譯]成|查看原文|檢視原文|Translate to|See original/i;
   const UNTRANSLATED_BTN_RE = /翻[译譯]成|Translate to/i;
   const TRANSLATED_BTN_RE = /查看原文|檢視原文|See original/i;
 
+  // 网络层会将所有评论翻译动作强制改写为 zh-CN，按钮文案需同步统一，避免文案与实际翻译结果割裂
   const LABEL_RULES = [
     {
-      re: /翻[译譯]成(?:中文[（(][^）)]*(?:台湾|台灣|香港|澳门|澳門|繁体|繁體)[^）)]*[）)]|(?:繁体|繁體)中文)/g,
+      re: /翻[译譯]成(?:中文\s*[（(][^）)]*[）)]|(?!中文\s*[（(]简体[）)])[^\s（(]+(?:\s*[（(][^）)]*[）)])?)/g,
       to: '翻译成中文（简体）',
     },
     {
-      re: /Translate to Chinese \((?:Traditional|Taiwan|Hong Kong|Macao|Macau)\)/gi,
+      re: /Translate to (?!Chinese \(Simplified\))[A-Za-z]+(?: [A-Za-z]+)*(?: \([^)]+\))?/gi,
       to: 'Translate to Chinese (Simplified)',
     },
   ];
@@ -113,18 +118,38 @@
     return Boolean(detectConverter && convertConverter);
   }
 
+  function cleanCommentText(text) {
+    return text
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/@(?:[^\s@]+(?=\s|$)|[\w.-]+)/g, ' ')
+      .replace(/#(?:[^\s#]+(?=\s|$)|[A-Za-z0-9_-]+)/g, ' ');
+  }
+
+  // 区分真正的日韩评论与夹带“の”或颜文字单假名（如 ヽ(✿ﾟ▽ﾟ)ノ、(つ✧ω✧)つ）的中文评论
+  function hasForeignKanaOrHangul(cleaned, cjkCount) {
+    if (HANGUL_RE.test(cleaned)) return true;
+    const kanaMatches = cleaned.match(KANA_GLOBAL_RE);
+    if (!kanaMatches) return false;
+    if (CONSECUTIVE_KANA_RE.test(cleaned)) return true;
+    return cjkCount < 4 || kanaMatches.length > 2 || cjkCount < kanaMatches.length * 2;
+  }
+
   function isPureSimplifiedChinese(text, hasTraditional) {
     if (!text || hasTraditional) return false;
-    const cleaned = text
-      .replace(/https?:\/\/\S+/g, ' ')
-      .replace(/@[\w.-]+/g, ' ')
-      .replace(/#[A-Za-z0-9_-]+/g, ' ');
-
-    if (!CJK_RE.test(cleaned) || KANA_OR_HANGUL_RE.test(cleaned)) return false;
+    const cleaned = cleanCommentText(text);
+    if (!CJK_RE.test(cleaned)) return false;
 
     const cjkCount = (cleaned.match(CJK_GLOBAL_RE) || []).length;
+    if (hasForeignKanaOrHangul(cleaned, cjkCount)) return false;
+
     const otherLetters = (cleaned.match(OTHER_LETTER_GLOBAL_RE) || []).length;
-    return otherLetters === 0 || (cjkCount >= 4 && otherLetters <= 4);
+    if (otherLetters === 0) return true;
+    if (cjkCount < 4) return false;
+    if (otherLetters <= 4) return true;
+
+    // 放行中文为主且仅夹带 1~2 个专有名词（如 YouTube / MacBook Pro）的评论，保留真正的外语混杂评论按钮
+    const foreignWords = (cleaned.match(OTHER_WORD_GLOBAL_RE) || []).length;
+    return foreignWords <= 2 && cjkCount >= otherLetters;
   }
 
   /* ---------- GZIP 编解码（处理 YouTube 压缩 POST 请求体） ---------- */
@@ -160,17 +185,20 @@
 
   /* ---------- 轻量无损 Protobuf 读写 ---------- */
   function readVarint(buf, offset) {
-    let val = 0;
-    let mult = 1;
+    let bigVal = 0n;
+    let shift = 0n;
     let i = offset;
     while (i < buf.length) {
+      const byteIdx = i - offset;
+      if (byteIdx >= 10) return null;
       const b = buf[i++];
-      if (mult < 0x1000000000000) {
-        val += (b & 0x7f) * mult;
-        mult *= 128;
+      if (byteIdx === 9 && b > 1) return null;
+      bigVal |= BigInt(b & 0x7f) << shift;
+      if ((b & 0x80) === 0) {
+        const val = bigVal <= 0x1fffffffffffffn ? Number(bigVal) : -1;
+        return { val, next: i };
       }
-      if ((b & 0x80) === 0) return { val, next: i };
-      if (i - offset > 10) return null;
+      shift += 7n;
     }
     return null;
   }
@@ -192,11 +220,12 @@
     while (i < buf.length) {
       const tagStart = i;
       const tagRes = readVarint(buf, i);
-      if (!tagRes) return null;
+      if (!tagRes || tagRes.val <= 0) return null;
       i = tagRes.next;
       const tag = tagRes.val;
       const fieldNum = Math.floor(tag / 8);
       const wireType = tag & 7;
+      if (fieldNum <= 0) return null;
       const rawTag = buf.subarray(tagStart, i);
 
       if (wireType === 0) {
@@ -211,7 +240,7 @@
         i += 8;
       } else if (wireType === 2) {
         const lenRes = readVarint(buf, i);
-        if (!lenRes) return null;
+        if (!lenRes || lenRes.val < 0) return null;
         i = lenRes.next;
         const len = lenRes.val;
         if (i + len > buf.length) return null;
@@ -366,13 +395,15 @@
               return origFetch.call(receiver, input, { ...init, body: newText });
             }
           } else {
+            const origMime = typeof init.body.type === 'string' ? init.body.type : '';
             const bytes = await bodyToBytes(init.body);
             if (bytes) {
               const gzipped = isGzipBytes(bytes);
               const rawText = gzipped ? await gunzipToText(bytes) : decoder.decode(bytes);
               const newText = rewritePayloadText(rawText);
               if (newText !== null) {
-                const outBody = gzipped ? await gzipText(newText) : encoder.encode(newText);
+                const rawOut = gzipped ? await gzipText(newText) : encoder.encode(newText);
+                const outBody = origMime ? new win.Blob([rawOut], { type: origMime }) : rawOut;
                 return origFetch.call(receiver, input, { ...init, body: outBody });
               }
             }
@@ -400,9 +431,9 @@
   if (XHR && XHR.prototype) {
     const origOpen = XHR.prototype.open;
     const origSend = XHR.prototype.send;
-    const xhrUrls = new WeakMap();
+    const xhrMeta = new WeakMap();
 
-    XHR.prototype.open = function patchedOpen(method, url) {
+    XHR.prototype.open = function patchedOpen(method, url, async = true) {
       try {
         const urlStr =
           typeof url === 'string'
@@ -410,7 +441,7 @@
             : url && typeof url.href === 'string'
               ? url.href
               : String(url || '');
-        xhrUrls.set(this, urlStr);
+        xhrMeta.set(this, { url: urlStr, async: async !== false });
       } catch {
         // 忽略非标准参数
       }
@@ -419,11 +450,56 @@
 
     XHR.prototype.send = function patchedSend(body) {
       try {
-        const urlStr = xhrUrls.get(this) || '';
-        if (urlStr.includes(API_PATH) && typeof body === 'string') {
-          const newBody = rewritePayloadText(body);
-          if (newBody !== null) {
-            return origSend.call(this, newBody);
+        const meta = xhrMeta.get(this);
+        if (meta && meta.url.includes(API_PATH) && body != null) {
+          if (typeof body === 'string') {
+            const newBody = rewritePayloadText(body);
+            if (newBody !== null) {
+              return origSend.call(this, newBody);
+            }
+          } else if (body instanceof win.ArrayBuffer || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+            const bytes = ArrayBuffer.isView(body)
+              ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+              : new Uint8Array(body);
+            if (!isGzipBytes(bytes)) {
+              const newText = rewritePayloadText(decoder.decode(bytes));
+              if (newText !== null) {
+                return origSend.call(this, encoder.encode(newText));
+              }
+            } else if (meta.async) {
+              gunzipToText(bytes)
+                .then((rawText) => {
+                  const newText = rewritePayloadText(rawText);
+                  return newText !== null ? gzipText(newText) : body;
+                })
+                .catch(() => body)
+                .then((outBody) => {
+                  if (typeof this.readyState !== 'number' || this.readyState === 1) {
+                    origSend.call(this, outBody);
+                  }
+                });
+              return;
+            }
+          } else if (meta.async && typeof body.arrayBuffer === 'function') {
+            const origMime = typeof body.type === 'string' ? body.type : '';
+            body
+              .arrayBuffer()
+              .then(async (buf) => {
+                const bytes = new Uint8Array(buf);
+                const gzipped = isGzipBytes(bytes);
+                const rawText = gzipped ? await gunzipToText(bytes) : decoder.decode(bytes);
+                const newText = rewritePayloadText(rawText);
+                if (newText === null) return body;
+                const rawOut = gzipped ? await gzipText(newText) : encoder.encode(newText);
+                return origMime ? new win.Blob([rawOut], { type: origMime }) : rawOut;
+              })
+              .catch(() => body)
+              .then((outBody) => {
+                if (typeof this.readyState !== 'number' || this.readyState === 1) {
+                  origSend.call(this, outBody);
+                }
+              });
+            return;
           }
         }
       } catch (err) {
@@ -450,8 +526,10 @@
         border: 0;
         background: transparent;
         color: var(--yt-spec-text-secondary, #606060);
-        font: 500 1.2rem/1.8rem inherit;
         font-family: inherit;
+        font-size: 12px;
+        line-height: 18px;
+        font-weight: 500;
         cursor: pointer;
         user-select: none;
         text-align: left;
@@ -500,23 +578,49 @@
   }
 
   const commentStates = new WeakMap();
-  let isMutatingLocally = false;
+  let activeObserver = null;
+
+  // MutationObserver 回调在微任务阶段触发，必须同步 takeRecords() 才能避免脚本自身改 DOM 引发下一帧自激重扫
+  function ignoreSelfMutations(fn) {
+    try {
+      return fn();
+    } finally {
+      if (activeObserver) activeObserver.takeRecords();
+    }
+  }
+
+  function isElementVisible(el) {
+    if (typeof el.checkVisibility === 'function') {
+      return el.checkVisibility();
+    }
+    if (el.offsetParent !== null) return true;
+    if (typeof win.getComputedStyle === 'function') {
+      const style = win.getComputedStyle(el);
+      return style.position === 'fixed' && style.display !== 'none';
+    }
+    return false;
+  }
 
   function findNativeTranslateBtn(commentEl) {
     const btns = commentEl.querySelectorAll(NATIVE_TRANSLATE_SEL);
     for (const el of btns) {
+      if (el.querySelector(NATIVE_TRANSLATE_SEL)) continue;
       const text = el.textContent || '';
       if (!NATIVE_TRANSLATE_TEXT_RE.test(text)) continue;
+      if (el.hidden || (el.closest && el.closest('[hidden]'))) continue;
 
       if (el.classList && el.classList.contains(HIDDEN_NATIVE_CLASS)) {
-        return el;
+        // 不反复拆卸自身隐藏类以免触发强制同步样式重算，改由内联样式与父容器可见性校验原生显示状态
+        const selfHiddenInline = Boolean(el.style && el.style.display === 'none');
+        const parentVisible = !el.parentElement || isElementVisible(el.parentElement);
+        if (!selfHiddenInline && parentVisible) {
+          return el;
+        }
+        el.classList.remove(HIDDEN_NATIVE_CLASS);
+        continue;
       }
-      if (el.hidden) continue;
 
-      const isVisible =
-        el.offsetParent !== null ||
-        (typeof win.getComputedStyle === 'function' && win.getComputedStyle(el).display !== 'none');
-      if (isVisible) return el;
+      if (isElementVisible(el)) return el;
     }
     return null;
   }
@@ -530,8 +634,7 @@
     const state = commentStates.get(commentEl);
     if (!state || !convertConverter) return;
 
-    isMutatingLocally = true;
-    try {
+    ignoreSelfMutations(() => {
       if (!state.converted) {
         const pairs = [];
         const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT);
@@ -558,9 +661,7 @@
         state.convertedSig = '';
         btn.textContent = '转为简体中文';
       }
-    } finally {
-      isMutatingLocally = false;
-    }
+    });
   }
 
   function processComment(commentEl) {
@@ -577,49 +678,85 @@
       fixButton(nativeBtn);
 
       const btnText = nativeBtn.textContent || '';
+      const openccReady = ensureOpenCC();
+      const prev = commentStates.get(commentEl);
+      if (
+        prev &&
+        prev.mode === 'native' &&
+        prev.sourceSig === curText &&
+        prev.btnSig === btnText &&
+        prev.openccReady === openccReady
+      ) {
+        return;
+      }
+
       const isUntranslated = UNTRANSLATED_BTN_RE.test(btnText) && !TRANSLATED_BTN_RE.test(btnText);
-      if (isUntranslated && ensureOpenCC()) {
+      if (isUntranslated && openccReady) {
         const hasTrad = detectConverter(curText) !== curText;
         nativeBtn.classList.toggle(HIDDEN_NATIVE_CLASS, isPureSimplifiedChinese(curText, hasTrad));
       } else {
         nativeBtn.classList.remove(HIDDEN_NATIVE_CLASS);
       }
 
-      commentStates.delete(commentEl);
+      commentStates.set(commentEl, {
+        mode: 'native',
+        sourceSig: curText,
+        btnSig: btnText,
+        openccReady,
+        converted: false,
+        convertedSig: '',
+        pairs: [],
+      });
       return;
     }
 
-    // SPA 复用 DOM 时清理遗留的隐藏标记
+    // SPA 复用 DOM 且当前无有效原生翻译按钮时，清理遗留的隐藏标记
     const staleHidden = commentEl.querySelectorAll(`.${HIDDEN_NATIVE_CLASS}`);
     for (const el of staleHidden) {
-      if (!UNTRANSLATED_BTN_RE.test(el.textContent || '')) {
-        el.classList.remove(HIDDEN_NATIVE_CLASS);
-      }
+      el.classList.remove(HIDDEN_NATIVE_CLASS);
     }
 
     const prevState = commentStates.get(commentEl);
 
     // 处于本地已转换状态且内容未被 SPA 复用覆盖时保持现状
-    if (prevState && prevState.converted && prevState.convertedSig === curText) {
+    if (prevState && prevState.mode === 'local' && prevState.converted && prevState.convertedSig === curText) {
       return;
     }
 
     // 同一条评论未变化时不重复检测
-    if (prevState && !prevState.converted && prevState.sourceSig === curText) {
+    if (prevState && prevState.mode === 'local' && !prevState.converted && prevState.sourceSig === curText) {
       return;
     }
 
     removeLocalBtn(commentEl);
 
-    if (!curText || !CJK_RE.test(curText) || KANA_OR_HANGUL_RE.test(curText)) {
-      commentStates.set(commentEl, { sourceSig: curText, converted: false, convertedSig: '', pairs: [] });
+    const cleaned = cleanCommentText(curText);
+    const cjkCount = (cleaned.match(CJK_GLOBAL_RE) || []).length;
+    if (!cjkCount || hasForeignKanaOrHangul(cleaned, cjkCount)) {
+      commentStates.set(commentEl, {
+        mode: 'local',
+        sourceSig: curText,
+        btnSig: '',
+        openccReady: true,
+        converted: false,
+        convertedSig: '',
+        pairs: [],
+      });
       return;
     }
 
     if (!ensureOpenCC()) return;
 
     if (detectConverter(curText) === curText) {
-      commentStates.set(commentEl, { sourceSig: curText, converted: false, convertedSig: '', pairs: [] });
+      commentStates.set(commentEl, {
+        mode: 'local',
+        sourceSig: curText,
+        btnSig: '',
+        openccReady: true,
+        converted: false,
+        convertedSig: '',
+        pairs: [],
+      });
       return;
     }
 
@@ -639,34 +776,56 @@
       contentEl.parentElement.appendChild(btn);
     }
 
-    commentStates.set(commentEl, { sourceSig: curText, converted: false, convertedSig: '', pairs: [] });
+    commentStates.set(commentEl, {
+      mode: 'local',
+      sourceSig: curText,
+      btnSig: '',
+      openccReady: true,
+      converted: false,
+      convertedSig: '',
+      pairs: [],
+    });
   }
 
-  function scanNode(node) {
-    if (!node) return;
-    if (node.nodeType === 3) {
-      const btn = node.parentElement && node.parentElement.closest(BTN_SEL);
-      if (btn) {
-        const nextVal = replaceLabel(node.nodeValue);
-        if (nextVal !== node.nodeValue) node.nodeValue = nextVal;
+  function isInIgnoredZone(node) {
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    return Boolean(el && el.closest && el.closest(IGNORED_ZONE_SEL));
+  }
+
+  function collectTargets(nodes, buttons, comments) {
+    for (const node of nodes) {
+      if (!node || isInIgnoredZone(node)) continue;
+      if (node.nodeType === 3) {
+        const parent = node.parentElement;
+        if (!parent) continue;
+        const btn = parent.closest && parent.closest(BTN_SEL);
+        if (btn) buttons.add(btn);
+        const comment = parent.closest && parent.closest(COMMENT_SEL);
+        if (comment) comments.add(comment);
+        continue;
       }
-      const comment = node.parentElement && node.parentElement.closest(COMMENT_SEL);
-      if (comment) processComment(comment);
-      return;
+      if (node.nodeType !== 1) continue;
+
+      const ancestorBtn = node.closest && node.closest(BTN_SEL);
+      if (ancestorBtn) buttons.add(ancestorBtn);
+      for (const btn of node.querySelectorAll(BTN_SEL)) buttons.add(btn);
+
+      const ancestorComment = node.closest && node.closest(COMMENT_SEL);
+      if (ancestorComment) comments.add(ancestorComment);
+      for (const comment of node.querySelectorAll(COMMENT_SEL)) comments.add(comment);
     }
-    if (node.nodeType !== 1) return;
+  }
 
-    const ancestorBtn = node.closest && node.closest(BTN_SEL);
-    if (ancestorBtn) fixButton(ancestorBtn);
+  function runScan(nodes) {
+    const buttons = new Set();
+    const comments = new Set();
+    collectTargets(nodes, buttons, comments);
+    if (buttons.size === 0 && comments.size === 0) return;
 
-    const buttons = node.querySelectorAll(BTN_SEL);
-    for (const btn of buttons) fixButton(btn);
-
-    const ancestorComment = node.closest && node.closest(COMMENT_SEL);
-    if (ancestorComment) processComment(ancestorComment);
-
-    const comments = node.querySelectorAll(COMMENT_SEL);
-    for (const comment of comments) processComment(comment);
+    ignoreSelfMutations(() => {
+      for (const btn of buttons) fixButton(btn);
+      for (const comment of comments) processComment(comment);
+    });
   }
 
   function startObserver() {
@@ -680,21 +839,26 @@
 
     function flush() {
       rafId = 0;
-      const batch = Array.from(pending);
-      pending.clear();
-      for (const node of batch) {
-        if (node.isConnected) scanNode(node);
+      const batch = [];
+      for (const node of pending) {
+        if (node.isConnected) batch.push(node);
       }
+      pending.clear();
+      if (batch.length > 0) runScan(batch);
     }
 
-    const observer = new MutationObserver((mutations) => {
-      if (isMutatingLocally) return;
+    activeObserver = new MutationObserver((mutations) => {
       for (const m of mutations) {
         if (m.type === 'characterData') {
-          if (m.target && m.target.nodeType === 3) pending.add(m.target);
+          if (m.target && m.target.nodeType === 3 && !isInIgnoredZone(m.target)) {
+            pending.add(m.target);
+          }
         } else if (m.type === 'childList') {
+          if (m.target && isInIgnoredZone(m.target)) continue;
           for (const n of m.addedNodes) {
-            if (n.nodeType === 1 || n.nodeType === 3) pending.add(n);
+            if ((n.nodeType === 1 || n.nodeType === 3) && !isInIgnoredZone(n)) {
+              pending.add(n);
+            }
           }
         }
       }
@@ -703,8 +867,8 @@
       }
     });
 
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
-    scanNode(root);
+    activeObserver.observe(root, { childList: true, subtree: true, characterData: true });
+    runScan([root]);
   }
 
   win.__ytForceZhCNStatus = () => ({
@@ -717,6 +881,7 @@
 
   if (typeof globalThis.__ytForceZhCNTestHook === 'function') {
     globalThis.__ytForceZhCNTestHook({
+      readVarint,
       parseFields,
       encodeFields,
       rewriteAction,
@@ -729,6 +894,7 @@
       ensureOpenCC,
       findNativeTranslateBtn,
       processComment,
+      startObserver,
     });
   }
 
