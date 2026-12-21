@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SCRIPT_PATH = path.resolve(__dirname, '..', 'youtube-comment-zhcn.user.js');
+const SCRIPT_PATH = path.resolve(__dirname, '..', 'youtube-comment-translate-zh-cn.user.js');
 const SCRIPT_SOURCE = fs.readFileSync(SCRIPT_PATH, 'utf8');
 
 const TRAD_TO_SIMP_MAP = new Map([

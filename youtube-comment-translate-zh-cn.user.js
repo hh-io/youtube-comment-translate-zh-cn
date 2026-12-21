@@ -1,8 +1,18 @@
 // ==UserScript==
-// @name         YouTube 评论原生翻译强制简体中文
-// @namespace    local.yt.force.zhcn
+// @name         YouTube 评论翻译强制简体中文
+// @name:zh-CN   YouTube 评论翻译强制简体中文
+// @name:zh-TW   YouTube 留言翻譯強制簡體中文
+// @name:en      YouTube Comment Translate to Simplified Chinese (zh-CN)
+// @namespace    https://github.com/hh-io/youtube-comment-translate-zh-cn
 // @version      1.4.1
-// @description  拦截 YouTube 评论原生翻译请求（支持 gzip）强制改写为 zh-CN；自动隐藏简体评论上的多余翻译按钮，并为繁体评论补充本地 OpenCC 繁转简按钮
+// @description  修复 YouTube 评论区默认翻译成中文（台湾/繁体）的问题：拦截原生翻译请求强制输出简体中文（zh-CN），隐藏简体评论多余翻译按钮，为繁体评论补充本地 OpenCC 繁转简。支持油猴/暴力猴/脚本猫/Safari wBlock，全浏览器通用，内存占用 < 1MB。
+// @description:en Force YouTube comment native translation to Simplified Chinese (zh-CN) instead of Traditional Chinese (zh-TW), hide redundant translate buttons on Simplified Chinese comments, and add local OpenCC Traditional-to-Simplified conversion. Lightweight (< 1MB RAM) & cross-browser.
+// @author       hh-io
+// @license      MIT
+// @homepageURL  https://github.com/hh-io/youtube-comment-translate-zh-cn
+// @supportURL   https://github.com/hh-io/youtube-comment-translate-zh-cn/issues
+// @downloadURL  https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js
+// @updateURL    https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
 // @require      https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/t2cn.js

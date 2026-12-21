@@ -1,9 +1,31 @@
 {
-  "name": "youtube-comment-zhcn",
+  "name": "youtube-comment-translate-zh-cn",
   "version": "1.4.1",
   "private": true,
-  "description": "强制 YouTube 评论原生翻译输出简体中文，隐藏简体评论上的多余翻译按钮，并为繁体评论提供本地 OpenCC 繁转简",
+  "description": "修复 YouTube 评论区默认翻译成中文（台湾/繁体）的问题：强制原生翻译输出简体中文（zh-CN），隐藏简体评论多余翻译按钮，并为繁体评论提供本地 OpenCC 繁转简",
+  "author": "hh-io",
   "license": "MIT",
+  "homepage": "https://github.com/hh-io/youtube-comment-translate-zh-cn#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hh-io/youtube-comment-translate-zh-cn.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hh-io/youtube-comment-translate-zh-cn/issues"
+  },
+  "keywords": [
+    "youtube",
+    "userscript",
+    "tampermonkey",
+    "wblock",
+    "safari",
+    "chinese",
+    "zh-cn",
+    "simplified-chinese",
+    "youtube-comments",
+    "translate",
+    "opencc"
+  ],
   "scripts": {
     "test": "node --test test/script.test.mjs"
   }
