@@ -920,3 +920,93 @@ test('MutationObserver drains self-mutations via takeRecords, ignores player zon
   assert.equal(getRafCount(), 0);
   assert.equal(tradContent.textContent, '這個頻道真的是寶藏');
 });
+
+test('cleanCommentText keeps unspaced Chinese @/# comments intact for detection and hiding', () => {
+  const { api } = createTestEnv();
+
+  assert.equal(api.isPureSimplifiedChinese('@HeiTu9999说得太对了', false), true);
+  assert.equal(api.isPureSimplifiedChinese('支持#这个频道', false), true);
+  assert.equal(api.isPureSimplifiedChinese('支持 @王介亨 说的太对了', false), true);
+
+  // Unspaced Traditional @mention -> must still get local button
+  const tradMention = new MockElement('ytd-comment-view-model');
+  tradMention.appendChild(new MockElement('div', { id: 'content-text', text: '@王介亨說的太對了' }));
+  api.processComment(tradMention);
+  assert.ok(tradMention.querySelector('.yt-zhcn-local-t2s-btn'), 'unspaced @mention Traditional comment must get local button');
+
+  // Unspaced Traditional #hashtag -> must still get local button
+  const tradTag = new MockElement('ytd-comment-view-model');
+  tradTag.appendChild(new MockElement('div', { id: 'content-text', text: '#這個頻道真的是寶藏' }));
+  api.processComment(tradTag);
+  assert.ok(tradTag.querySelector('.yt-zhcn-local-t2s-btn'), 'unspaced #hashtag Traditional comment must get local button');
+
+  // Unspaced Simplified @mention with native translate button -> must still hide it
+  const simpMention = new MockElement('ytd-comment-view-model');
+  simpMention.appendChild(new MockElement('div', { id: 'content-text', text: '@HeiTu9999说得太对了' }));
+  const simpBtn = new MockElement('ytd-tri-state-button-view-model', { text: '翻译成中文（台湾）' });
+  simpMention.appendChild(simpBtn);
+  api.processComment(simpMention);
+  assert.equal(simpBtn.classList.contains('yt-zhcn-hidden-native-btn'), true);
+});
+
+test('LABEL_RULES skips already-normalized Simplified label while normalizing half-width parens', () => {
+  const { api } = createTestEnv();
+  const zhRule = api.LABEL_RULES[0].re;
+  zhRule.lastIndex = 0;
+  assert.equal(zhRule.test('翻译成中文（简体）'), false, 'already normalized label must not match');
+  assert.equal(api.replaceLabel('翻译成中文(简体)'), '翻译成中文（简体）');
+  assert.equal(api.replaceLabel('翻译成中文（台湾）'), '翻译成中文（简体）');
+});
+
+test('async XHR gzip rewrite copies buffer so caller mutation after send() cannot corrupt payload', async () => {
+  const { sandbox, api, xhrCalls } = createTestEnv();
+  const payload = JSON.stringify({
+    context: { client: { hl: 'zh-TW' } },
+    actions: [buildActionToken({ actionType: 22, lang: 'zh-TW' })],
+  });
+  const gzipped = await api.gzipText(payload);
+
+  const xhr = new sandbox.XMLHttpRequest();
+  xhr.open('POST', 'https://www.youtube.com/youtubei/v1/comment/perform_comment_action', true);
+  xhr.send(gzipped);
+  // Simulate caller synchronously reusing/overwriting the buffer immediately after send() returns
+  gzipped.fill(0);
+
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(xhrCalls.length, 1);
+  assert.equal(api.isGzipBytes(xhrCalls[0].body), true);
+  const decoded = JSON.parse(await api.gunzipToText(xhrCalls[0].body));
+  assert.equal(decoded.context.client.hl, 'zh-CN');
+  assert.equal(decodeActionLang(decoded.actions[0], api.parseFields), 'zh-CN');
+});
+
+test('ignoreSelfMutations preserves pre-existing queued external mutations while discarding self-mutations', async () => {
+  const { api, mockDocument, flushRaf, getRafCount } = createTestEnv();
+  api.startObserver();
+
+  // First Traditional comment gets a local button
+  const c1 = new MockElement('ytd-comment-view-model');
+  const c1Content = new MockElement('div', { id: 'content-text', text: '這個軟件很好用' });
+  c1.appendChild(c1Content);
+  mockDocument.body.appendChild(c1);
+  await Promise.resolve();
+  flushRaf();
+  const c1Btn = c1.querySelector('.yt-zhcn-local-t2s-btn');
+  assert.ok(c1Btn);
+
+  // External comment appended in the same tick right before toggleLocalT2S executes (record still queued in observer)
+  const c2 = new MockElement('ytd-comment-view-model');
+  const c2Content = new MockElement('div', { id: 'content-text', text: '這個頻道真的是寶藏' });
+  c2.appendChild(c2Content);
+  mockDocument.body.appendChild(c2);
+
+  // Click c1Btn synchronously before the observer microtask fires
+  c1Btn.click();
+  assert.equal(c1Content.textContent, '这个软件很好用');
+  assert.equal(getRafCount(), 1, 'pre-existing external mutation record must be preserved and scheduled');
+
+  flushRaf();
+  await Promise.resolve();
+  assert.ok(c2.querySelector('.yt-zhcn-local-t2s-btn'), 'external comment c2 must be processed after flush');
+  assert.equal(getRafCount(), 0, 'self-mutation from c2 local button insertion must still be drained');
+});

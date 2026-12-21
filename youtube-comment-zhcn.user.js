@@ -69,7 +69,7 @@
   // 网络层会将所有评论翻译动作强制改写为 zh-CN，按钮文案需同步统一，避免文案与实际翻译结果割裂
   const LABEL_RULES = [
     {
-      re: /翻[译譯]成(?:中文\s*[（(][^）)]*[）)]|(?!中文\s*[（(]简体[）)])[^\s（(]+(?:\s*[（(][^）)]*[）)])?)/g,
+      re: /翻[译譯]成(?!中文（简体）)(?:中文\s*[（(][^）)]*[）)]|[^\s（(]+(?:\s*[（(][^）)]*[）)])?)/g,
       to: '翻译成中文（简体）',
     },
     {
@@ -121,8 +121,8 @@
   function cleanCommentText(text) {
     return text
       .replace(/https?:\/\/\S+/g, ' ')
-      .replace(/@(?:[^\s@]+(?=\s|$)|[\w.-]+)/g, ' ')
-      .replace(/#(?:[^\s#]+(?=\s|$)|[A-Za-z0-9_-]+)/g, ' ');
+      .replace(/@(?:[^\s@]+(?=\s)|[\w.-]+)/g, ' ')
+      .replace(/#[A-Za-z0-9_-]+/g, ' ');
   }
 
   // 区分真正的日韩评论与夹带“の”或颜文字单假名（如 ヽ(✿ﾟ▽ﾟ)ノ、(つ✧ω✧)つ）的中文评论
@@ -467,12 +467,14 @@
                 return origSend.call(this, encoder.encode(newText));
               }
             } else if (meta.async) {
-              gunzipToText(bytes)
+              // 同步拷贝缓冲区，避免调用方在 send() 返回后立即复用/覆盖原数组导致 gzip 流损坏
+              const gzippedCopy = bytes.slice();
+              gunzipToText(gzippedCopy)
                 .then((rawText) => {
                   const newText = rewritePayloadText(rawText);
-                  return newText !== null ? gzipText(newText) : body;
+                  return newText !== null ? gzipText(newText) : gzippedCopy;
                 })
-                .catch(() => body)
+                .catch(() => gzippedCopy)
                 .then((outBody) => {
                   if (typeof this.readyState !== 'number' || this.readyState === 1) {
                     origSend.call(this, outBody);
@@ -578,10 +580,37 @@
   }
 
   const commentStates = new WeakMap();
+  const pendingNodes = new Set();
   let activeObserver = null;
+  let flushRafId = 0;
+  let flushPending = null;
 
-  // MutationObserver 回调在微任务阶段触发，必须同步 takeRecords() 才能避免脚本自身改 DOM 引发下一帧自激重扫
+  function enqueueMutations(mutations) {
+    if (!mutations || mutations.length === 0) return;
+    for (const m of mutations) {
+      if (m.type === 'characterData') {
+        if (m.target && m.target.nodeType === 3 && !isInIgnoredZone(m.target)) {
+          pendingNodes.add(m.target);
+        }
+      } else if (m.type === 'childList') {
+        if (m.target && isInIgnoredZone(m.target)) continue;
+        for (const n of m.addedNodes) {
+          if ((n.nodeType === 1 || n.nodeType === 3) && !isInIgnoredZone(n)) {
+            pendingNodes.add(n);
+          }
+        }
+      }
+    }
+    if (pendingNodes.size > 0 && !flushRafId && flushPending) {
+      flushRafId = requestAnimationFrame(flushPending);
+    }
+  }
+
+  // 先保留微任务尚未派发的外部变更，再同步 takeRecords() 丢弃脚本自身变更，避免丢记录或自激重扫
   function ignoreSelfMutations(fn) {
+    if (activeObserver) {
+      enqueueMutations(activeObserver.takeRecords());
+    }
     try {
       return fn();
     } finally {
@@ -834,39 +863,17 @@
 
     injectStyles();
 
-    const pending = new Set();
-    let rafId = 0;
-
-    function flush() {
-      rafId = 0;
+    flushPending = function flush() {
+      flushRafId = 0;
       const batch = [];
-      for (const node of pending) {
+      for (const node of pendingNodes) {
         if (node.isConnected) batch.push(node);
       }
-      pending.clear();
+      pendingNodes.clear();
       if (batch.length > 0) runScan(batch);
-    }
+    };
 
-    activeObserver = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        if (m.type === 'characterData') {
-          if (m.target && m.target.nodeType === 3 && !isInIgnoredZone(m.target)) {
-            pending.add(m.target);
-          }
-        } else if (m.type === 'childList') {
-          if (m.target && isInIgnoredZone(m.target)) continue;
-          for (const n of m.addedNodes) {
-            if ((n.nodeType === 1 || n.nodeType === 3) && !isInIgnoredZone(n)) {
-              pending.add(n);
-            }
-          }
-        }
-      }
-      if (pending.size > 0 && !rafId) {
-        rafId = requestAnimationFrame(flush);
-      }
-    });
-
+    activeObserver = new MutationObserver(enqueueMutations);
     activeObserver.observe(root, { childList: true, subtree: true, characterData: true });
     runScan([root]);
   }
@@ -881,6 +888,8 @@
 
   if (typeof globalThis.__ytForceZhCNTestHook === 'function') {
     globalThis.__ytForceZhCNTestHook({
+      LABEL_RULES,
+      cleanCommentText,
       readVarint,
       parseFields,
       encodeFields,
