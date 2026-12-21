@@ -10,13 +10,14 @@
 
 平时看繁体视频较多时，YouTube 会把评论区翻译默认变成「翻译成中文（台湾）」（繁体字），还会给纯简体评论显示多余的翻译按钮。装上本脚本即可让评论区原生翻译强制输出**简体中文（`zh-CN`）**。
 
-A lightweight (`< 1 MB` RAM) cross-browser userscript that forces YouTube comment native translation into Simplified Chinese (`zh-CN`) instead of Traditional Chinese (`zh-TW`), hides redundant translate buttons on Simplified Chinese comments, and adds local OpenCC Traditional-to-Simplified conversion.
+A lightweight (`< 1 MB` RAM, `@grant none`) cross-browser userscript that forces YouTube comment native translation into Simplified Chinese (`zh-CN`) instead of Traditional Chinese (`zh-TW`), hides redundant translate buttons on Simplified Chinese comments, and adds local OpenCC Traditional-to-Simplified conversion — no dedicated translation extension or third-party translation API required.
 
 ## 特点
 
 - **强制原生翻译为简体中文**：外语评论点击翻译直接输出 `zh-CN`，并统一将「翻译成中文（台湾/香港/繁体）」按钮文案修正为「翻译成中文（简体）」。
 - **顺手处理简繁评论**：自动隐藏纯简体评论上的多余翻译按钮（翻译后的「查看原文」不受影响）；为繁体评论补充本地一键 `转为简体中文` 按钮（支持港台用词转换）。
-- **极轻量、省内存（< 1 MB）**：单文件约 32 KB，无常驻后台进程，OpenCC 按需懒加载；不调用任何外部翻译 API，无广告、无追踪。
+- **轻量且无需专用扩展（< 1 MB）**：直接复用已有的脚本管理器即可，无需另装常驻后台的独立翻译插件；单文件约 32 KB，OpenCC 按需懒加载。
+- **零权限、纯原生接口**：声明 `@grant none`（零脚本管理器特权），仅复用 YouTube 原生翻译与本地 OpenCC 词库，不调用任何第三方翻译 API，无需 Key，无广告、无追踪。
 - **不挑浏览器**：标准 `.user.js` 用户脚本，同时适配桌面端（`www.youtube.com`）与移动端（`m.youtube.com`）。
 
 ## 安装方式
