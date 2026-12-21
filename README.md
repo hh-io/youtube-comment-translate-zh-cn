@@ -2,10 +2,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Version](https://img.shields.io/badge/version-1.4.1-green.svg)](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)
+[![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-%E5%AE%89%E8%A3%85-670000.svg)](https://greasyfork.org/zh-CN/scripts/612250-youtube-%E8%AF%84%E8%AE%BA%E7%BF%BB%E8%AF%91%E5%BC%BA%E5%88%B6%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87)
 [![Memory](https://img.shields.io/badge/RAM-%3C%201%20MB-brightgreen.svg)](#特点)
 [![Userscript](https://img.shields.io/badge/Userscript-Cross--Browser-orange.svg)](#安装方式)
 
-> **[点击一键安装 `.user.js` 脚本](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)**（支持油猴 / 暴力猴 / 脚本猫 / Safari Userscripts / wBlock）
+> **一键安装**：[Greasy Fork（推荐）](https://greasyfork.org/zh-CN/scripts/612250-youtube-%E8%AF%84%E8%AE%BA%E7%BF%BB%E8%AF%91%E5%BC%BA%E5%88%B6%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87) · [GitHub Raw 直装 `.user.js`](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)（支持油猴 / 暴力猴 / 脚本猫 / Safari Userscripts / wBlock）
 
 平时看繁体视频较多时，YouTube 会把评论区翻译默认变成「翻译成中文（台湾）」（繁体字），还会给纯简体评论显示多余的翻译按钮。装上本脚本即可让评论区原生翻译强制输出**简体中文（`zh-CN`）**。
 
@@ -23,7 +24,7 @@ A lightweight (`< 1 MB` RAM) cross-browser userscript that forces YouTube commen
 ### Chrome / Edge / Firefox（油猴 / 暴力猴 / 脚本猫）
 
 1. 安装 **Tampermonkey（油猴）**、**Violentmonkey（暴力猴）** 或 **ScriptCat（脚本猫）**。
-2. 点击 **[一键安装脚本](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)**，在弹窗中确认安装（支持自动更新）。
+2. 打开 **[Greasy Fork 页面](https://greasyfork.org/zh-CN/scripts/612250-youtube-%E8%AF%84%E8%AE%BA%E7%BF%BB%E8%AF%91%E5%BC%BA%E5%88%B6%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87)** 点击「安装此脚本」（或直接点击 **[GitHub Raw 脚本](https://raw.githubusercontent.com/hh-io/youtube-comment-translate-zh-cn/main/youtube-comment-translate-zh-cn.user.js)** 一键安装，均支持自动更新）。
 3. 刷新 YouTube 即可生效。
 
 ### Safari（macOS / iOS）
